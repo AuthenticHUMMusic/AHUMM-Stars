@@ -15,18 +15,16 @@
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <script>
-        // Force Babel to use classic JSX runtime (React.createElement) instead of automatic runtime
-        // which generates import statements incompatible with in-browser execution
-        window.addEventListener('DOMContentLoaded', () => {
-            const script = document.querySelector('script[type="text/babel"]');
-            if (!script || document.getElementById('root').innerHTML.length > 0) return;
-            try {
-                const result = Babel.transform(script.textContent, { presets: [['react', { runtime: 'classic' }]] });
-                eval(result.code);
-            } catch(e) { console.error('Babel compile/exec error:', e); }
-        });
-    </script>
+	<script>
+window.addEventListener('DOMContentLoaded', () => {
+    const script = document.querySelector('script[type="text/babel"]');
+    if (!script || document.getElementById('root').innerHTML.length > 0) return;
+    try {
+        const result = Babel.transform(script.textContent, { presets: [['react', { runtime: 'classic' }]] });
+        eval(result.code);
+    } catch(e) { console.error('Babel compile/exec error:', e); }
+});
+</script>
     <script src="https://cdn.tailwindcss.com"></script>
 
     <!-- ═══ STYLES ═══ -->
@@ -151,7 +149,7 @@
             cursor: pointer;
             position: absolute;
             will-change: transform, left, top;
-            touch-action: pan-x pan-y;
+            touch-action: none;
             z-index: 10;
             user-select: none;
             -webkit-user-select: none;
@@ -460,12 +458,9 @@
             transform: scale(1) !important;
             transition: none !important;
         }
-        /* Block pointer-entry on cards while scrolling so onPointerEnter never fires
-           on cards sliding underneath the cursor — the drag listeners live on the
-           document so ongoing drags are completely unaffected. */
-        .is-scrolling .avatar-card {
-            pointer-events: none !important;
-        }
+        /* Hover-entry while the grid is moving is blocked in JS (onPointerEnter checks
+           isScrollingRef), so cards stay fully pressable at all times — you can grab
+           any lane the instant you reach for it, even mid-motion. */
 
         /* ═══ AUDIO PLAYER OVERLAY ═══ */
         /* Preview mode - 20% smaller version of full play bottom bar */
@@ -2405,9 +2400,6 @@
            • MAIN APP        — nexus eye, avatar grid, drag, shuffle, footer
     ═══════════════════════════════════════════ -->
     <script type="text/babel">
-        /** @jsxRuntime classic */
-        /** @jsx React.createElement */
-        /** @jsxFrag React.Fragment */
         const { useState, useRef, useMemo, useEffect, useCallback } = React;
 
         // ── AVATAR POOL ──
@@ -2730,7 +2722,7 @@
         };
 
         // ── AVATAR CARD — one card in the grid ──
-        const Avatar = ({ x, y, avatar, row, col, tileRow, tileCol, shuffle, shuffleSeed, hoveredKeyRef, longHoverKey, setLongHoverKey, handlePointerDown, trackMap, uploadedAvatars, fullPlayKey, setFullPlayKey, isScrollingRef, showExitAnimation }) => {
+        const Avatar = ({ x, y, avatar, row, col, tileRow, tileCol, shuffle, shuffleSeed, hoveredKeyRef, longHoverKey, setLongHoverKey, handlePointerDown, trackMap, uploadedAvatars, fullPlayKey, setFullPlayKey, isScrollingRef, showExitAnimation, hideInStrip }) => {
             const [localHover, setLocalHover] = useState(false);
             const [clicked, setClicked] = useState(false);
             const key = `${row}:${col}`;
@@ -2819,7 +2811,7 @@
             const bleed = (visualSize - cardSize) / 2;
 
             let popX = 0, popY = 0;
-            if (localHover && !isLongHovered) {
+            if (localHover && !isLongHovered && !(isScrollingRef && isScrollingRef.current)) {
                 if (baseX - bleed < padding) popX = padding - (baseX - bleed);
                 else if (baseX + cardSize + bleed > viewW - padding) popX = (viewW - padding) - (baseX + cardSize + bleed);
 
@@ -2864,6 +2856,7 @@
                             }
                         }
                         lastDownTime.current = now;
+                        try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
                         handlePointerDown(e, tileRow, tileCol);
                     }}
                     style={{
@@ -2874,8 +2867,9 @@
                         width: isFP ? `calc((100vw - 152px - 360px) / 2)` : '152px',
                         height: isFP ? 'calc(100vh - 100px)' : '152px',
                         zIndex: finalZ,
-                        pointerEvents: 'auto',
-                        transition: isFP ? 'left 1.2s cubic-bezier(0.19,1,0.22,1), top 1.2s cubic-bezier(0.19,1,0.22,1), width 1.2s cubic-bezier(0.19,1,0.22,1), height 1.2s cubic-bezier(0.19,1,0.22,1)' : undefined,
+                        opacity: (hideInStrip && !isFP && !isLongHovered && !(shuffle && shuffle.active)) ? 0 : 1,
+                        pointerEvents: (hideInStrip && !isFP && !isLongHovered && !(shuffle && shuffle.active)) ? 'none' : 'auto',
+                        transition: isFP ? 'left 1.2s cubic-bezier(0.19,1,0.22,1), top 1.2s cubic-bezier(0.19,1,0.22,1), width 1.2s cubic-bezier(0.19,1,0.22,1), height 1.2s cubic-bezier(0.19,1,0.22,1)' : 'opacity 0.2s ease',
                     }}
                 >
                     {/* VISUAL MOVER: Handles all translation and resizing */}
@@ -2928,9 +2922,12 @@
                                             <img
                                                 src={uploadedAvatars?.[key] || avatar}
                                                 alt="music avatar"
-                                                loading="lazy"
                                                 draggable="false"
                                                 onDragStart={e => e.preventDefault()}
+                                                onError={(e) => {
+                                                    const fb = generateAbstractSVG(Math.abs(row * 73 + col * 31) % 200);
+                                                    if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                                                }}
                                                 style={{
                                                     width:'100%', height:'100%',
                                                     objectFit:'cover', borderRadius:'inherit',
@@ -3898,19 +3895,26 @@
 
             const reshuffle = () => {
                 if (shuffleRef.current.raf) cancelAnimationFrame(shuffleRef.current.raf);
-                // Use pre-built assignments — zero computation on click
-                const ready = nextAssignmentsRef.current || buildAssignments(tiles, AVATAR_POOL, assignmentsRef.current);
-                assignmentsRef.current = ready;
-                nextAssignmentsRef.current = null;
-                setCellAssignments({...ready});
-                // Pre-build the NEXT assignments now, while user watches the animation
-                setTimeout(() => {
-                    nextAssignmentsRef.current = buildAssignments(tiles, AVATAR_POOL, ready);
-                }, 300);
+                // Each card keeps its own picture and song — pressing next plays only the
+                // beautiful scatter, then every card returns home as itself. No reassigning.
                 // Original shuffle animation — untouched
                 shuffleRef.current.start = performance.now();
                 setShuffleSeed(Date.now());
+                let didReassemble = false;
                 const tick = (now) => {
+                    // First scatter frame: while every card is flung far out and the
+                    // change is invisible, clear all lane drag offsets so the cards
+                    // settle back onto the original grid — the central Nexus band stays
+                    // clear again, exactly like a fresh open. Scatter motion untouched.
+                    if (!didReassemble) {
+                        didReassemble = true;
+                        Object.values(momentumRAF.current).forEach(id => id && cancelAnimationFrame(id));
+                        Object.values(snapRAF.current).forEach(id => id && cancelAnimationFrame(id));
+                        momentumRAF.current = {};
+                        snapRAF.current = {};
+                        rowScrollPos.current = {};
+                        colScrollPos.current = {};
+                    }
                     const elapsed = now - shuffleRef.current.start;
                     const duration = 5500;
                     const t = Math.min(1, elapsed / duration);
@@ -4012,7 +4016,8 @@
 
             const handlePointerDown = useCallback((e, row, col) => {
                 e.stopPropagation();
-                // Cancel any in-flight momentum/snap on this row (horizontal) AND column (vertical)
+                // Cancel only the animations on the grabbed row and column,
+                // so other rows/columns keep coasting smoothly.
                 const rowKey = `r:${row}`;
                 const colKey = `c:${col}`;
                 if (momentumRAF.current[rowKey]) { cancelAnimationFrame(momentumRAF.current[rowKey]); delete momentumRAF.current[rowKey]; }
@@ -4990,32 +4995,38 @@
                             </h1>
                         </div>
                         {tiles.map((t) => {
-                            // getMod wraps the scroll within one grid cell so cards
-                            // never travel far — they wrap back, filling gaps forever
+                            // Each card keeps its own song and rides the road; it
+                            // never repaints itself into another card.
                             const rScroll = rowScrollPos.current[t.row] || 0;
                             const cScroll = colScrollPos.current[t.col] || 0;
 
-                            const visualX = t.col * gridSize + (viewW / 2) - 76 + getMod(rScroll, gridSize);
-                            const visualY = t.row * gridSize + (viewH / 2) - 76 + getMod(cScroll, gridSize);
+                            const range = window.innerWidth < 768 ? 5 : 7;
+                            const span = (range * 2 + 1) * gridSize;
 
-                            // Content index shifts as scroll crosses full grid cells
-                            const contentRow = t.row - Math.floor(cScroll / gridSize);
-                            const contentCol = t.col - Math.floor(rScroll / gridSize);
-                            const contentKey = `${contentRow}:${contentCol}`;
+                            const baseX = t.col * gridSize + rScroll;
+                            const baseY = t.row * gridSize + cScroll;
+                            const wrapX = (((baseX + span / 2) % span) + span) % span - span / 2;
+                            const wrapY = (((baseY + span / 2) % span) + span) % span - span / 2;
 
-                            // Deterministic fallback for content keys outside pre-built range
-                            const avatar = cellAssignments[contentKey] || (() => {
-                                const h = Math.abs(Math.sin(contentRow * 127.1 + contentCol * 311.7 + shuffleSeed * 0.001) * 43758.5453);
-                                return AVATAR_POOL[Math.floor(h % AVATAR_POOL.length)];
-                            })();
+                            // Keep the central horizontal strip (behind and around the Nexus)
+                            // clear at all times: a card crossing it is concealed while it
+                            // passes, then reappears. Train spacing and looping are untouched.
+                            const inNexusStrip = Math.abs(wrapY) < (gridSize / 2 + 76) && Math.abs(wrapX) < (3.5 * gridSize);
+
+                            const visualX = wrapX + (viewW / 2) - 76;
+                            const visualY = wrapY + (viewH / 2) - 76;
+
+                            // Each card holds its own song — its picture never repaints
+                            const contentKey = `${t.row}:${t.col}`;
+                            const avatar = cellAssignments[contentKey] || generateAbstractSVG(Math.abs(t.row * 73 + t.col * 31) % 200);
 
                             return (
                                 <Avatar
                                     key={`${t.row}:${t.col}`}
                                     x={visualX}
                                     y={visualY}
-                                    row={contentRow}
-                                    col={contentCol}
+                                    row={t.row}
+                                    col={t.col}
                                     tileRow={t.row}
                                     tileCol={t.col}
                                     avatar={avatar}
@@ -5031,6 +5042,7 @@
                                     setFullPlayKey={setFullPlay}
                                     isScrollingRef={isScrollingRef}
                                     showExitAnimation={showExitAnimation}
+                                    hideInStrip={inNexusStrip}
                                 />
                             );
                         })}
